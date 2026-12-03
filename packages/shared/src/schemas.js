@@ -94,3 +94,13 @@ export const revocationRequestSchema = z.object({
     .min(10, 'Explain why this credential is being revoked (10-160 characters).')
     .max(160, 'Explain why this credential is being revoked (10-160 characters).'),
 });
+
+/** A 0x-prefixed, 32-byte hex transaction hash, as ethers/chain.adapter.js returns it. */
+export const transactionHashSchema = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{64}$/, 'That is not a valid transaction hash.');
+
+/** Validates the `:transactionHash` route param on GET /transactions/:transactionHash. */
+export const transactionHashParamSchema = z.object({
+  transactionHash: transactionHashSchema,
+});

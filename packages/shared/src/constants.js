@@ -7,6 +7,24 @@ export const ROLE = Object.freeze({
   STUDENT: 'student',
 });
 
+/** `blockchain_transaction.transaction_type` (db/migrations/007). */
+export const TRANSACTION_TYPE = Object.freeze({
+  ISSUE: 'ISSUE',
+  REVOKE: 'REVOKE',
+});
+
+/**
+ * `blockchain_transaction.transaction_status` (db/migrations/007). PENDING on
+ * insert; the worker (once built, see docs/architecture/
+ * worker-event-listener-spec.md / reconciliation-sweep-spec.md) is what would
+ * move a row to CONFIRMED or FAILED as the chain call resolves.
+ */
+export const TRANSACTION_STATUS = Object.freeze({
+  PENDING: 'PENDING',
+  CONFIRMED: 'CONFIRMED',
+  FAILED: 'FAILED',
+});
+
 /**
  * The system exception catalogue (SRS EX-01…EX-14) — only the codes actually
  * reachable by what's built so far. More get added as the features that can
