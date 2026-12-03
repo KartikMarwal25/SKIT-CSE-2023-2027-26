@@ -5,13 +5,14 @@ import { StateChip } from '../../components/StateChip.jsx';
 import { Skeleton } from '../../components/Skeleton.jsx';
 import { FormField } from '../../components/FormField.jsx';
 import { Button } from '../../components/Button.jsx';
+import { BlockchainProofPanel } from '../../components/BlockchainProofPanel.jsx';
 
 /**
  * Status, hash, and (once storage completes) CID — no raw ledger-telemetry
  * panel here (no gas figures, no block explorer links, no event log dump).
  * Fetches the real GET /certificates/:id endpoint Jaideep wired in Week 5.
  *
- * Week 16 adds the live revoke flow: a reason field submitting to the real
+ * Week 16 added the live revoke flow: a reason field submitting to the real
  * POST /:certificateNumber/revoke endpoint (Week 12), plus a local activity
  * log — deliberately labelled "this session's activity", not "history":
  * nothing persists revocation history server-side yet (no repository/
@@ -20,6 +21,13 @@ import { Button } from '../../components/Button.jsx';
  * what it shows. The `authToken` field below is a stand-in for real sign-in
  * — there's no login UI anywhere in this build yet, so an institution
  * actor's Bearer token has nowhere else to come from.
+ *
+ * Week 17 replaces the plain hash/CID `<dl>` with the 'Blockchain Proof'
+ * evidence panel (Figma review) — per-value copy controls instead of inert
+ * text. It also passes through the most recent revoke transaction hash from
+ * this session's own activity log, since that's the only txHash this page
+ * has any real value for (see BlockchainProofPanel.jsx's own comment on why
+ * the issuance txHash isn't available here yet).
  */
 export function CertificateDetailPage() {
   const { id } = useParams();
@@ -112,18 +120,11 @@ export function CertificateDetailPage() {
         <StateChip state={certificate.status} />
       </div>
 
-      <dl className="mt-24 flex flex-col gap-16">
-        <div>
-          <dt className="text-[12px] font-bold uppercase text-faint">Certificate hash</dt>
-          <dd className="mt-4 break-all font-mono text-[14px] text-body">{certificate.certificateHash}</dd>
-        </div>
-        <div>
-          <dt className="text-[12px] font-bold uppercase text-faint">IPFS CID</dt>
-          <dd className="mt-4 text-[14px] text-faint">
-            {certificate.ipfsCid ?? 'Not stored yet — this certificate has not completed the storage step.'}
-          </dd>
-        </div>
-      </dl>
+      <BlockchainProofPanel
+        certificateHash={certificate.certificateHash}
+        ipfsCid={certificate.ipfsCid}
+        txHash={sessionActivity[0]?.txHash}
+      />
 
       {certificate.status !== 'REVOKED' && (
         <form onSubmit={handleRevoke} className="mt-24 flex flex-col gap-16 border-t border-edge pt-24">
