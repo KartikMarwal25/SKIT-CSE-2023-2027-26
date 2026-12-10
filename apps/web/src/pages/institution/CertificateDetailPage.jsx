@@ -28,6 +28,10 @@ import { BlockchainProofPanel } from '../../components/BlockchainProofPanel.jsx'
  * this session's own activity log, since that's the only txHash this page
  * has any real value for (see BlockchainProofPanel.jsx's own comment on why
  * the issuance txHash isn't available here yet).
+ *
+ * Week 18 additionally passes `certificateNumber` through to the panel, so
+ * its new 'Download Proof Artifact (JSON)' button can identify which
+ * certificate the artifact is for.
  */
 export function CertificateDetailPage() {
   const { id } = useParams();
@@ -121,6 +125,7 @@ export function CertificateDetailPage() {
       </div>
 
       <BlockchainProofPanel
+        certificateNumber={certificate.certificateNumber}
         certificateHash={certificate.certificateHash}
         ipfsCid={certificate.ipfsCid}
         txHash={sessionActivity[0]?.txHash}
