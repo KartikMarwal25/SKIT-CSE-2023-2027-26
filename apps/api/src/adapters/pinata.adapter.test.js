@@ -119,3 +119,82 @@ describe('pinata.adapter — fetchByCid() gateway failover (DP-03, mocked fetch)
     expect(global.fetch).toHaveBeenCalledTimes(100);
   });
 });
+
+/**
+ * Week 18: a "simulated gateway outage" specifically as a HANG, not an
+ * immediate rejection or non-ok response (both already covered above since
+ * Week 11). A gateway that is down in the way that actually motivates DP-03's
+ * per-gateway timeout — not responding at all — never rejects and never
+ * resolves on its own; the only thing that ends the wait is the adapter's own
+ * AbortController firing after ipfsGatewayTimeoutMs. These tests use fake
+ * timers to prove that mechanism itself actually works, rather than
+ * simulating its outcome the way the tests above stand in for it.
+ */
+describe('pinata.adapter — fetchByCid() under a simulated gateway outage (hung, not rejected)', () => {
+  const GATEWAYS = [
+    'https://example-gateway.mypinata.cloud/ipfs',
+    'https://ipfs.io/ipfs',
+    'https://cloudflare-ipfs.com/ipfs',
+  ];
+  const TIMEOUT_MS = 5000;
+
+  /** A fetch mock that never settles on its own — only rejects if its AbortSignal fires. */
+  function hungFetch() {
+    return (url, { signal }) =>
+      new Promise((_, reject) => {
+        signal.addEventListener('abort', () => {
+          const err = new Error('This operation was aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    delete global.fetch;
+    jest.useRealTimers();
+  });
+
+  it('a gateway that never responds is aborted after ipfsGatewayTimeoutMs, and the next gateway is tried', async () => {
+    global.fetch = jest.fn((url, opts) => {
+      if (url.startsWith(GATEWAYS[0])) return hungFetch()(url, opts);
+      return Promise.resolve({ ok: true, arrayBuffer: async () => new TextEncoder().encode('from-second-gateway').buffer });
+    });
+    const adapter = createPinataAdapter({ config: { ...BASE_CONFIG, ipfsGateways: GATEWAYS, ipfsGatewayTimeoutMs: TIMEOUT_MS } });
+
+    const pending = adapter.fetchByCid('bafybeigdyrztest');
+    await jest.advanceTimersByTimeAsync(TIMEOUT_MS + 1);
+    const result = await pending;
+
+    expect(Buffer.from(result).toString()).toBe('from-second-gateway');
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('every gateway hanging past its timeout eventually throws E_IPFS_UNAVAILABLE, having tried all three', async () => {
+    global.fetch = jest.fn(hungFetch());
+    const adapter = createPinataAdapter({ config: { ...BASE_CONFIG, ipfsGateways: GATEWAYS, ipfsGatewayTimeoutMs: TIMEOUT_MS } });
+
+    const pending = adapter.fetchByCid('bafybeigdyrztest');
+    const assertion = expect(pending).rejects.toMatchObject({ code: 'E_IPFS_UNAVAILABLE' });
+
+    await jest.advanceTimersByTimeAsync((TIMEOUT_MS + 1) * GATEWAYS.length);
+    await assertion;
+
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('the abort signal actually passed to fetch is a real AbortSignal, not just any options object', async () => {
+    global.fetch = jest.fn().mockResolvedValueOnce({ ok: true, arrayBuffer: async () => new TextEncoder().encode('ok').buffer });
+    const adapter = createPinataAdapter({ config: { ...BASE_CONFIG, ipfsGateways: GATEWAYS, ipfsGatewayTimeoutMs: TIMEOUT_MS } });
+
+    await adapter.fetchByCid('bafybeigdyrztest');
+
+    const [, options] = global.fetch.mock.calls[0];
+    expect(options.signal).toBeInstanceOf(AbortSignal);
+    expect(options.signal.aborted).toBe(false);
+  });
+});
