@@ -16,12 +16,36 @@ const REPO_ROOT = path.resolve(__dirname, '../../../..');
 
 const VERIFICATION_OUTCOME_NAMES = ['VERIFIED', 'REVOKED', 'TAMPERED', 'NOT_FOUND'];
 
-// FR-VER-006: a verify call that can't reach the chain within a reasonable
-// window must fail distinctly from "we asked and got an answer" — 8s is
-// generous for a single read call (well under the 20s+ Pinata gateway
-// timeout elsewhere in this codebase, since a stalled RPC here should fail
-// fast enough for the verifier portal to show its degraded state promptly).
-const VERIFY_TIMEOUT_MS = 8000;
+// A chain call that can't reach the RPC within a reasonable window must fail
+// distinctly from "we asked and got an answer" (FR-VER-006's degraded state
+// for reads; the same principle for writes, so an issuer isn't left staring
+// at a hung "Revoking…" spinner forever). 8s is generous for a single call —
+// well under the 20s+ Pinata gateway timeout elsewhere in this codebase.
+const CHAIN_CALL_TIMEOUT_MS = 8000;
+
+/**
+ * DP-11: confirmation depth required before a submitted transaction is
+ * treated as settled, per network — Ganache's instant, single-validator
+ * finality needs none of the reorg margin a real public chain does; Amoy
+ * (a public testnet, but still far less contested than mainnet) sits in
+ * between; mainnet gets the full margin. This is the value
+ * docs/architecture/worker-event-listener-spec.md (Week 16) and
+ * reconciliation-sweep-spec.md (Week 17) both left as an open,
+ * not-yet-decided deployment-config item — see
+ * docs/architecture/confirmation-depth.md for the full rationale.
+ */
+const CONFIRMATIONS_REQUIRED = Object.freeze({
+  ganache: 1,
+  amoy: 5,
+  mainnet: 30,
+});
+const DEFAULT_CONFIRMATIONS_REQUIRED = 1;
+
+// Waiting for real confirmation depth on a public chain can genuinely take
+// minutes (Amoy's block time isn't Ganache's instant mining) — a much longer
+// budget than CHAIN_CALL_TIMEOUT_MS above, which only guards the initial
+// submission call, not the wait for the chain to settle afterward.
+const CONFIRMATION_WAIT_TIMEOUT_MS = 120_000;
 
 /** Maps the contract's own custom errors to this app's error catalogue. */
 const REVOKE_ERROR_MAP = {
@@ -98,7 +122,7 @@ export const createRandomWallet = (provider) => ethers.Wallet.createRandom().con
  * @param {object} deps
  * @param {string} deps.network - Matches a contracts/deployments/<network>.json filename.
  * @param {import('ethers').Signer} deps.signer - Provider-connected signer for writes (also used for reads).
- * @returns {object} Frozen adapter: `{ issueCertificate, verifyCertificate, revokeCertificate }`.
+ * @returns {object} Frozen adapter: `{ issueCertificate, verifyCertificate, revokeCertificate, waitForConfirmations }`.
  */
 export const createChainAdapter = ({ network, signer }) => {
   let cached = null;
@@ -112,7 +136,9 @@ export const createChainAdapter = ({ network, signer }) => {
 
   /**
    * Issues a certificate on-chain. Does not await confirmation — confirmation
-   * tracking is the worker's job (not built yet).
+   * tracking is the worker's job (not built yet). Callers that need to know
+   * once it's actually settled use waitForConfirmations() below with the
+   * returned txHash.
    *
    * @param {string} certificateHash - 32-byte hex-encoded hash, `0x`-prefixed.
    * @param {string} ipfsCid
@@ -134,12 +160,12 @@ export const createChainAdapter = ({ network, signer }) => {
    *
    * @param {string} certificateHash
    * @returns {Promise<'VERIFIED'|'REVOKED'|'TAMPERED'|'NOT_FOUND'>}
-   * @throws {AppError} E_CHAIN_UNAVAILABLE if the chain doesn't respond within VERIFY_TIMEOUT_MS or the call otherwise fails.
+   * @throws {AppError} E_CHAIN_UNAVAILABLE if the chain doesn't respond within CHAIN_CALL_TIMEOUT_MS or the call otherwise fails.
    */
   const verifyCertificate = async (certificateHash) => {
     const contract = getContract();
     try {
-      const outcome = await withTimeout(contract.verifyCertificate(certificateHash), VERIFY_TIMEOUT_MS);
+      const outcome = await withTimeout(contract.verifyCertificate(certificateHash), CHAIN_CALL_TIMEOUT_MS);
       return VERIFICATION_OUTCOME_NAMES[Number(outcome)];
     } catch (err) {
       throw new AppError('E_CHAIN_UNAVAILABLE', 'The blockchain is not responding right now.', { cause: err });
@@ -147,19 +173,25 @@ export const createChainAdapter = ({ network, signer }) => {
   };
 
   /**
-   * Revokes a certificate on-chain. Does not await confirmation.
+   * Revokes a certificate on-chain. Does not await confirmation. The
+   * timeout here guards the *submission* itself hanging (an unreachable
+   * RPC) — it says nothing about how long the transaction takes to
+   * confirm afterward; see waitForConfirmations() below for that.
    *
    * @param {string} certificateHash
    * @param {string} reason
    * @returns {Promise<{txHash: string}>}
-   * @throws {AppError} Mapped from the contract's own custom error — see REVOKE_ERROR_MAP.
+   * @throws {AppError} Mapped from the contract's own custom error (see REVOKE_ERROR_MAP), or E_CHAIN_UNAVAILABLE if the RPC itself doesn't respond within CHAIN_CALL_TIMEOUT_MS.
    */
   const revokeCertificate = async (certificateHash, reason) => {
     const contract = getContract();
     try {
-      const tx = await contract.revokeCertificate(certificateHash, reason);
+      const tx = await withTimeout(contract.revokeCertificate(certificateHash, reason), CHAIN_CALL_TIMEOUT_MS);
       return { txHash: tx.hash };
     } catch (err) {
+      if (err.message === 'chain call timed out') {
+        throw new AppError('E_CHAIN_UNAVAILABLE', 'The blockchain is not responding right now.', { cause: err });
+      }
       // Where the ABI-encoded revert data actually lives depends on the
       // provider: Hardhat's own network puts it at err.data, but a real
       // JSON-RPC node (Ganache, and presumably any real chain) nests it one
@@ -174,5 +206,35 @@ export const createChainAdapter = ({ network, signer }) => {
     }
   };
 
-  return Object.freeze({ issueCertificate, verifyCertificate, revokeCertificate });
+  /**
+   * Waits for a submitted transaction to reach this network's DP-11
+   * confirmation depth. Not called by issueCertificate/revokeCertificate
+   * themselves (they intentionally return as soon as the transaction is
+   * submitted) — this is what the future worker
+   * (docs/architecture/worker-event-listener-spec.md) or reconciliation
+   * sweep (reconciliation-sweep-spec.md) would call once either exists, to
+   * decide when a transaction is actually safe to treat as settled rather
+   * than merely submitted.
+   *
+   * @param {string} txHash
+   * @returns {Promise<{blockNumber: number, confirmations: number}>}
+   * @throws {AppError} E_CHAIN_UNAVAILABLE if the required depth isn't reached within CONFIRMATION_WAIT_TIMEOUT_MS.
+   */
+  const waitForConfirmations = async (txHash) => {
+    const confirmationsRequired = CONFIRMATIONS_REQUIRED[network] ?? DEFAULT_CONFIRMATIONS_REQUIRED;
+    const receipt = await signer.provider.waitForTransaction(
+      txHash,
+      confirmationsRequired,
+      CONFIRMATION_WAIT_TIMEOUT_MS,
+    );
+    if (!receipt) {
+      throw new AppError(
+        'E_CHAIN_UNAVAILABLE',
+        `The transaction did not reach ${confirmationsRequired} confirmation(s) in time.`,
+      );
+    }
+    return { blockNumber: receipt.blockNumber, confirmations: confirmationsRequired };
+  };
+
+  return Object.freeze({ issueCertificate, verifyCertificate, revokeCertificate, waitForConfirmations });
 };
