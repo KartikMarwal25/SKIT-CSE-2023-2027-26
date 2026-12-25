@@ -222,11 +222,29 @@ export const createChainAdapter = ({ network, signer }) => {
    */
   const waitForConfirmations = async (txHash) => {
     const confirmationsRequired = CONFIRMATIONS_REQUIRED[network] ?? DEFAULT_CONFIRMATIONS_REQUIRED;
-    const receipt = await signer.provider.waitForTransaction(
-      txHash,
-      confirmationsRequired,
-      CONFIRMATION_WAIT_TIMEOUT_MS,
-    );
+    let receipt;
+    try {
+      // ethers v6's own docs (and Week 18's own reasoning) suggested a timed-
+      // out wait resolves to `null` — real behavior, confirmed against a
+      // genuine local Ganache instance this week, is that it REJECTS with a
+      // TIMEOUT-coded error instead. Without this try/catch, that raw ethers
+      // error propagated unwrapped past this function — not a 503
+      // E_CHAIN_UNAVAILABLE at all, just an unhandled rejection. The `if
+      // (!receipt)` check below is kept as a harmless defensive fallback in
+      // case some other provider implementation genuinely does resolve null,
+      // but the real, observed failure mode is the throw this catch handles.
+      receipt = await signer.provider.waitForTransaction(
+        txHash,
+        confirmationsRequired,
+        CONFIRMATION_WAIT_TIMEOUT_MS,
+      );
+    } catch (err) {
+      throw new AppError(
+        'E_CHAIN_UNAVAILABLE',
+        `The transaction did not reach ${confirmationsRequired} confirmation(s) in time.`,
+        { cause: err },
+      );
+    }
     if (!receipt) {
       throw new AppError(
         'E_CHAIN_UNAVAILABLE',
