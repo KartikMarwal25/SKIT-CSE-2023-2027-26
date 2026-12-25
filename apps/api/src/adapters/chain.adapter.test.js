@@ -163,7 +163,26 @@ describe('chain.adapter — waitForConfirmations (mocked, DP-11 confirmation dep
     expect(mockWaitForTransaction).toHaveBeenCalledWith('0xsometx', 1, 120_000);
   });
 
-  it('throws E_CHAIN_UNAVAILABLE when ethers returns null (the depth was not reached in time)', async () => {
+  it('throws E_CHAIN_UNAVAILABLE when ethers REJECTS with a timeout error — the real, verified behavior', async () => {
+    // Week 18's version of this test mocked `waitForTransaction` RESOLVING to
+    // null on timeout, following ethers' own docs. Week 20 found — by
+    // actually running this against a real local Ganache instance, not just
+    // the mock — that ethers v6.17's real behavior on timeout is to REJECT
+    // with a TIMEOUT-coded error, not resolve null. That mismatch meant the
+    // real code's `if (!receipt)` branch was dead: a real timeout threw an
+    // unwrapped ethers error straight past waitForConfirmations(), not a
+    // clean E_CHAIN_UNAVAILABLE. This test replaces the wrong mock with one
+    // that matches what ethers actually does.
+    const timeoutError = Object.assign(new Error('timeout'), { code: 'TIMEOUT', shortMessage: 'timeout' });
+    const mockWaitForTransaction = jest.fn().mockRejectedValueOnce(timeoutError);
+    const adapter = createChainAdapter({ network: 'amoy', signer: { provider: { waitForTransaction: mockWaitForTransaction } } });
+
+    await expect(adapter.waitForConfirmations('0xsometx')).rejects.toMatchObject({
+      code: 'E_CHAIN_UNAVAILABLE',
+    });
+  });
+
+  it('throws E_CHAIN_UNAVAILABLE when ethers resolves null — kept as a defensive fallback, even though this is not the behavior actually observed', async () => {
     const mockWaitForTransaction = jest.fn().mockResolvedValueOnce(null);
     const adapter = createChainAdapter({ network: 'amoy', signer: { provider: { waitForTransaction: mockWaitForTransaction } } });
 
