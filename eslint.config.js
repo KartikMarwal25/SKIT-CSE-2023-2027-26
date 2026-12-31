@@ -242,4 +242,4 @@ export default [
       globals: MOCHA_GLOBALS,
     },
   },
-];
+]
