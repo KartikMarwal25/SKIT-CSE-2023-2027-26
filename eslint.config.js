@@ -28,6 +28,10 @@ const NODE_GLOBALS = {
 
 const BROWSER_GLOBALS = {
   console: 'readonly',
+  setTimeout: 'readonly',
+  clearTimeout: 'readonly',
+  setInterval: 'readonly',
+  clearInterval: 'readonly',
   window: 'readonly',
   document: 'readonly',
   navigator: 'readonly',
@@ -207,6 +211,15 @@ export default [
       'react-hooks/exhaustive-deps': 'error',
       'react-hooks/rules-of-hooks': 'error',
       'no-console': 'error',
+    },
+  },
+
+  // Web tests run under Vitest on Node, so `global` exists there
+  {
+    files: ['apps/web/src/**/*.test.{js,jsx}'],
+
+    languageOptions: {
+      globals: { global: 'readonly' },
     },
   },
 
