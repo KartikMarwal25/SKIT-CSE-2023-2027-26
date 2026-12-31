@@ -1,5 +1,5 @@
 {
-  "address": "0xc0b3B62DD0400E4baa721DdEc9B8A384147b23fF",
+  "address": "0xe78A0F7E598Cc8b0Bb87894B0F60dD2a88d6a8Ab",
   "abi": [
     {
       "inputs": [],
@@ -169,14 +169,14 @@
           "type": "bytes32"
         },
         {
-          "internalType": "string",
-          "name": "ipfsCid",
-          "type": "string"
-        },
-        {
           "internalType": "address",
           "name": "issuer",
           "type": "address"
+        },
+        {
+          "internalType": "enum SecureCredRegistry.CertificateStatus",
+          "name": "status",
+          "type": "uint8"
         },
         {
           "internalType": "uint256",
@@ -184,9 +184,9 @@
           "type": "uint256"
         },
         {
-          "internalType": "enum SecureCredRegistry.CertificateStatus",
-          "name": "status",
-          "type": "uint8"
+          "internalType": "string",
+          "name": "ipfsCid",
+          "type": "string"
         },
         {
           "internalType": "string",
@@ -313,6 +313,6 @@
   ],
   "network": "ganache",
   "chainId": 1337,
-  "deployedAt": "2026-09-01T06:46:17.731Z",
+  "deployedAt": "2026-09-01T09:59:56.728Z",
   "deployerAddress": "0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1"
 }
