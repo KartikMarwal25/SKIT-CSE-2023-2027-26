@@ -5,7 +5,7 @@
   "description": "SecureCred — Blockchain-Based Digital Certification System (SKIT/CSE/2023-2027/26)",
   "type": "module",
   "engines": {
-    "node": ">=20 <25"
+    "node": ">=22 <25"
   },
   "workspaces": [
     "packages/*",
